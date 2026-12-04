@@ -1,18 +1,28 @@
-/**
- * Welcome to Cloudflare Workers! This is your first worker.
- *
- * - Run `npm run dev` in your terminal to start a development server
- * - Open a browser tab at http://localhost:8787/ to see your worker in action
- * - Run `npm run deploy` to publish your worker
- *
- * Bind resources to your worker in `wrangler.jsonc`. After adding bindings, a type definition for the
- * `Env` object can be regenerated with `npm run cf-typegen`.
- *
- * Learn more at https://developers.cloudflare.com/workers/
- */
+import { Hono } from 'hono'
 
-export default {
-	async fetch(request, env, ctx): Promise<Response> {
-		return new Response("Hello World!");
-	},
-} satisfies ExportedHandler<Env>;
+const app = new Hono<{ Bindings: Env }>()
+
+const USER_ID = 'user-1'
+
+app.get('/events', async (c) => {
+  // 1. Ler parâmetros
+  const from   = c.req.query('from')
+  const to     = c.req.query('to')
+
+  // 2. Validar
+  if (!from || !to) {
+    return c.json({ error: 'user_id, from e to são obrigatórios' }, 400)
+  }
+
+  // 3. Consultar D1
+  const { results, error } = await c.env.DB.prepare(
+    'SELECT * FROM events WHERE user_id = ? AND start_at >= ? AND start_at < ? ORDER BY start_at'
+  )
+    .bind(USER_ID, from, to)
+    .all()
+
+  // 4. Devolver JSON
+  return c.json(results)
+})
+
+export default app   

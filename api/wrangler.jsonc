@@ -13,7 +13,7 @@
 	"upload_source_maps": true,
 	"d1_databases": [
 		{
-			"binding": "calendario_db",
+			"binding": "DB",
 			"database_name": "calendario-db",
 			"database_id": "2f1bfd0f-bb48-4414-8b7a-a1df1eda8dc7"
 		}
