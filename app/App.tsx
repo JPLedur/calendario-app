@@ -5,7 +5,7 @@ import {
 } from 'react-native'
 import { Calendar, DateData } from 'react-native-calendars'
 
-const API_URL = 'https://api.ledur-apps.workers.dev'
+const API_URL = process.env.EXPO_PUBLIC_API_URL!
 const C = { dark: '#264653', accent: '#E76F51', bg: '#F5F5F5', danger: '#D9534F' }
 
 type Event = {
