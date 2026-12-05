@@ -1,15 +1,17 @@
 import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 import { z } from 'zod';
 
 const eventSchema = z.object({
 	title: z.string().min(1),
 	description: z.string().optional(),
 	location: z.string().optional(),
-	start_at: z.string().datetime({local: true}),
-	end_at: z.string().datetime({local: true}).optional(),
+	start_at: z.string().datetime({ local: true }),
+	end_at: z.string().datetime({ local: true }).optional(),
 });
 
 const app = new Hono<{ Bindings: Env }>();
+app.use('*', cors());
 
 const USER_ID = 'user-1';
 
@@ -52,44 +54,47 @@ app.post('/events', async (c) => {
 });
 
 app.delete('/events/:id', async (c) => {
-  const id = c.req.param('id')
+	const id = c.req.param('id');
 
-  const result = await c.env.DB.prepare(
-    'DELETE FROM events WHERE id = ? AND user_id = ?'
-  )
-    .bind(id, USER_ID)
-    .run()
+	const result = await c.env.DB.prepare('DELETE FROM events WHERE id = ? AND user_id = ?').bind(id, USER_ID).run();
 
-  if (result.meta.changes === 0) {
-    return c.json({ error: 'Evento não encontrado' }, 404)
-  }
+	if (result.meta.changes === 0) {
+		return c.json({ error: 'Evento não encontrado' }, 404);
+	}
 
-  return c.body(null, 204)
-})
+	return c.body(null, 204);
+});
 
 app.put('/events/:id', async (c) => {
-  const id = c.req.param('id')
-  const body = await c.req.json().catch(() => null)
-  const parsed = eventSchema.safeParse(body)
+	const id = c.req.param('id');
+	const body = await c.req.json().catch(() => null);
+	const parsed = eventSchema.safeParse(body);
 
-  if (!parsed.success) {
-    return c.json({ error: parsed.error.flatten() }, 400)
-  }
+	if (!parsed.success) {
+		return c.json({ error: parsed.error.flatten() }, 400);
+	}
 
-  const data = parsed.data
+	const data = parsed.data;
 
-  const result = await c.env.DB.prepare(
-    'UPDATE events SET title = ?, description = ?, location = ?, start_at = ?, end_at = ? WHERE id = ? AND user_id = ?'
-  )
-    .bind(data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null, id, USER_ID)
-    .run()
+	const result = await c.env.DB.prepare(
+		'UPDATE events SET title = ?, description = ?, location = ?, start_at = ?, end_at = ? WHERE id = ? AND user_id = ?',
+	)
+		.bind(data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null, id, USER_ID)
+		.run();
 
-  if (result.meta.changes === 0) {
-    return c.json({ error: 'Evento não encontrado' }, 404)
-  }
+	if (result.meta.changes === 0) {
+		return c.json({ error: 'Evento não encontrado' }, 404);
+	}
 
-  return c.json({ id, ...data })
-})
+	return c.json({ id, ...data });
+});
+
+app.onError((err, c) => {
+	console.error(err);
+	return c.json({ error: 'Erro interno' }, 500);
+});
+
+app.get('/', (c) => c.json({ name: 'calendario-api', status: 'ok' }))
 
 export default app;
 
