@@ -51,9 +51,57 @@ app.post('/events', async (c) => {
 	return c.json({ id, ...data }, 201);
 });
 
+app.delete('/events/:id', async (c) => {
+  const id = c.req.param('id')
+
+  const result = await c.env.DB.prepare(
+    'DELETE FROM events WHERE id = ? AND user_id = ?'
+  )
+    .bind(id, USER_ID)
+    .run()
+
+  if (result.meta.changes === 0) {
+    return c.json({ error: 'Evento não encontrado' }, 404)
+  }
+
+  return c.body(null, 204)
+})
+
+app.put('/events/:id', async (c) => {
+  const id = c.req.param('id')
+  const body = await c.req.json().catch(() => null)
+  const parsed = eventSchema.safeParse(body)
+
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400)
+  }
+
+  const data = parsed.data
+
+  const result = await c.env.DB.prepare(
+    'UPDATE events SET title = ?, description = ?, location = ?, start_at = ?, end_at = ? WHERE id = ? AND user_id = ?'
+  )
+    .bind(data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null, id, USER_ID)
+    .run()
+
+  if (result.meta.changes === 0) {
+    return c.json({ error: 'Evento não encontrado' }, 404)
+  }
+
+  return c.json({ id, ...data })
+})
+
 export default app;
 
 /*
 O .catch(() => null) no c.req.json() cobre o caso de o corpo nem ser JSON válido. Sem ele, a rota estoura com erro 500. Com ele, o safeParse recebe null e devolve o 400.
 Removi o type EventInput, porque parsed.data já vem tipado. Se um dia você passar os dados para uma função separada, aí sim type EventInput = z.infer<typeof eventSchema> volta a fazer sentido.
+*/
+
+/*
+
+meta.changes diz quantas linhas foram afetadas. Se for 0, o evento não existe (ou não é do usuário), então 404.
+204 significa sucesso sem corpo.
+O PUT reaproveita o eventSchema, então a validação não duplica.
+
 */
