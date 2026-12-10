@@ -6,6 +6,8 @@ import {
 import { Calendar, DateData } from 'react-native-calendars'
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL!
+console.log('API_URL:', API_URL);
+
 const C = { dark: '#264653', accent: '#E76F51', bg: '#F5F5F5', danger: '#D9534F' }
 
 type Event = {
@@ -57,6 +59,7 @@ export default function App() {
     try {
       const { from, to } = monthRange(month.year, month.month)
       const res = await fetch(`${API_URL}/events?from=${from}&to=${to}`)
+      console.log('Status da API:', res.status);
       if (!res.ok) throw new Error('Falha ao carregar')
       setEvents(await res.json())
       setError(null)
