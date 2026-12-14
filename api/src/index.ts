@@ -1,6 +1,7 @@
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
+import { createSession, deleteSession, findUserIdByToken, hashPassword, readBearer, spendDummyPasswordTime, verifyPassword } from './auth';
 
 const eventSchema = z.object({
 	title: z.string().min(1),
@@ -10,31 +11,108 @@ const eventSchema = z.object({
 	end_at: z.string().datetime({ local: true }).optional(),
 });
 
-const app = new Hono<{ Bindings: Env }>();
+type Credentials = { email: string; password: string };
+
+function parseCredentials(body: unknown): Credentials | { error: string } {
+	if (!body || typeof body !== 'object') return { error: 'Corpo inválido' };
+	const record = body as Record<string, unknown>;
+	const email = typeof record.email === 'string' ? record.email.trim().toLowerCase() : '';
+	const password = typeof record.password === 'string' ? record.password : '';
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'E-mail inválido' };
+	if (password.length < 8) return { error: 'A senha precisa ter pelo menos 8 caracteres' };
+	if (password.length > 200) return { error: 'A senha pode ter no máximo 200 caracteres' };
+	return { email, password };
+}
+
+function isCredentials(value: Credentials | { error: string }): value is Credentials {
+	return 'email' in value;
+}
+
+type AppEnv = { Bindings: Env; Variables: { userId: string; token: string } };
+
+const app = new Hono<AppEnv>();
 app.use('*', cors());
 
-const USER_ID = 'user-1';
+const attachUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+	const token = readBearer(c.req.header('Authorization'));
+	if (!token) return c.json({ error: 'Não autenticado' }, 401);
+	const userId = await findUserIdByToken(c.env.DB, token);
+	if (!userId) return c.json({ error: 'Não autenticado' }, 401);
+	c.set('userId', userId);
+	c.set('token', token);
+	await next();
+};
+
+app.use('/events', attachUser);
+app.use('/events/*', attachUser);
+app.use('/me', attachUser);
+app.use('/logout', attachUser);
+
+app.post('/register', async (c) => {
+	const parsed = parseCredentials(await c.req.json().catch(() => null));
+	if (!isCredentials(parsed)) return c.json({ error: parsed.error }, 400);
+
+	const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(parsed.email).first();
+	if (existing) return c.json({ error: 'E-mail já cadastrado' }, 409);
+
+	const id = crypto.randomUUID();
+	const passwordHash = await hashPassword(parsed.password);
+	try {
+		await c.env.DB.prepare('INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)').bind(id, parsed.email, passwordHash).run();
+	} catch (err) {
+		if (String(err).includes('UNIQUE')) return c.json({ error: 'E-mail já cadastrado' }, 409);
+		throw err;
+	}
+
+	const token = await createSession(c.env.DB, id);
+	return c.json({ token, user: { id, email: parsed.email } }, 201);
+});
+
+app.post('/login', async (c) => {
+	const parsed = parseCredentials(await c.req.json().catch(() => null));
+	if (!isCredentials(parsed)) return c.json({ error: parsed.error }, 400);
+
+	const user = await c.env.DB.prepare('SELECT id, password_hash FROM users WHERE email = ?').bind(parsed.email).first<{ id: string; password_hash: string }>();
+	if (!user) {
+		await spendDummyPasswordTime(parsed.password);
+		return c.json({ error: 'E-mail ou senha inválidos' }, 401);
+	}
+	if (!(await verifyPassword(parsed.password, user.password_hash))) {
+		return c.json({ error: 'E-mail ou senha inválidos' }, 401);
+	}
+
+	const token = await createSession(c.env.DB, user.id);
+	return c.json({ token, user: { id: user.id, email: parsed.email } });
+});
+
+app.post('/logout', async (c) => {
+	await deleteSession(c.env.DB, c.get('token'));
+	return c.body(null, 204);
+});
+
+app.get('/me', async (c) => {
+	const user = await c.env.DB.prepare('SELECT id, email FROM users WHERE id = ?').bind(c.get('userId')).first<{ id: string; email: string }>();
+	if (!user) return c.json({ error: 'Não autenticado' }, 401);
+	return c.json(user);
+});
 
 app.get('/events', async (c) => {
-	// 1. Ler parâmetros
 	const from = c.req.query('from');
 	const to = c.req.query('to');
 
-	// 2. Validar
 	if (!from || !to) {
-		return c.json({ error: 'user_id, from e to são obrigatórios' }, 400);
+		return c.json({ error: 'from e to são obrigatórios' }, 400);
 	}
 
-	// 3. Consultar D1
-	const { results, error } = await c.env.DB.prepare(
+	const { results } = await c.env.DB.prepare(
 		'SELECT * FROM events WHERE user_id = ? AND start_at >= ? AND start_at < ? ORDER BY start_at',
 	)
-		.bind(USER_ID, from, to)
+		.bind(c.get('userId'), from, to)
 		.all();
 
-	// 4. Devolver JSON
 	return c.json(results);
 });
+
 app.post('/events', async (c) => {
 	const body = await c.req.json().catch(() => null);
 	const parsed = eventSchema.safeParse(body);
@@ -47,7 +125,7 @@ app.post('/events', async (c) => {
 	const id = crypto.randomUUID();
 
 	await c.env.DB.prepare('INSERT INTO events (id, user_id, title, description, location, start_at, end_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-		.bind(id, USER_ID, data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null)
+		.bind(id, c.get('userId'), data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null)
 		.run();
 
 	return c.json({ id, ...data }, 201);
@@ -56,7 +134,7 @@ app.post('/events', async (c) => {
 app.delete('/events/:id', async (c) => {
 	const id = c.req.param('id');
 
-	const result = await c.env.DB.prepare('DELETE FROM events WHERE id = ? AND user_id = ?').bind(id, USER_ID).run();
+	const result = await c.env.DB.prepare('DELETE FROM events WHERE id = ? AND user_id = ?').bind(id, c.get('userId')).run();
 
 	if (result.meta.changes === 0) {
 		return c.json({ error: 'Evento não encontrado' }, 404);
@@ -79,7 +157,7 @@ app.put('/events/:id', async (c) => {
 	const result = await c.env.DB.prepare(
 		'UPDATE events SET title = ?, description = ?, location = ?, start_at = ?, end_at = ? WHERE id = ? AND user_id = ?',
 	)
-		.bind(data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null, id, USER_ID)
+		.bind(data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null, id, c.get('userId'))
 		.run();
 
 	if (result.meta.changes === 0) {
@@ -94,7 +172,7 @@ app.onError((err, c) => {
 	return c.json({ error: 'Erro interno' }, 500);
 });
 
-app.get('/', (c) => c.json({ name: 'calendario-api', status: 'ok' }))
+app.get('/', (c) => c.json({ name: 'calendario-api', status: 'ok' }));
 
 export default app;
 

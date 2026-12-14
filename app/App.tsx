@@ -4,6 +4,8 @@ import {
   RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native'
 import { Calendar, DateData } from 'react-native-calendars'
+import AuthScreen from './AuthScreen'
+import { clearToken, getToken, saveToken } from './session'
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL!
 console.log('API_URL:', API_URL);
@@ -46,6 +48,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
 
+  const [token, setToken] = useState<string | null>(null)
+  const [accountEmail, setAccountEmail] = useState<string | null>(null)
+  const [booting, setBooting] = useState(true)
+
   const [modalVisible, setModalVisible] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [title, setTitle] = useState('')
@@ -55,11 +61,29 @@ export default function App() {
   const [time, setTime] = useState('')
   const [saving, setSaving] = useState(false)
 
+  const signOut = useCallback(async (current: string | null) => {
+    if (current) {
+      await fetch(`${API_URL}/logout`, { method: 'POST', headers: { Authorization: `Bearer ${current}` } }).catch(() => {})
+    }
+    await clearToken()
+    setToken(null)
+    setAccountEmail(null)
+    setEvents([])
+    setError(null)
+  }, [])
+
   const loadEvents = useCallback(async () => {
+    if (!token) return
     try {
       const { from, to } = monthRange(month.year, month.month)
-      const res = await fetch(`${API_URL}/events?from=${from}&to=${to}`)
+      const res = await fetch(`${API_URL}/events?from=${from}&to=${to}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
       console.log('Status da API:', res.status);
+      if (res.status === 401) {
+        await signOut(token)
+        return
+      }
       if (!res.ok) throw new Error('Falha ao carregar')
       setEvents(await res.json())
       setError(null)
@@ -69,11 +93,49 @@ export default function App() {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [month])
+  }, [month, token, signOut])
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const saved = await getToken()
+      if (cancelled) return
+      if (!saved) {
+        setBooting(false)
+        return
+      }
+      try {
+        const res = await fetch(`${API_URL}/me`, { headers: { Authorization: `Bearer ${saved}` } })
+        if (res.status === 401) {
+          await clearToken()
+          setBooting(false)
+          return
+        }
+        if (res.ok) {
+          const me = (await res.json()) as { email: string }
+          setAccountEmail(me.email)
+        }
+      } catch {
+        // Sem rede: mantém o token e deixa a lista mostrar o erro.
+      }
+      if (cancelled) return
+      setLoading(true)
+      setToken(saved)
+      setBooting(false)
+    })()
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     loadEvents()
   }, [loadEvents])
+
+  async function onLoggedIn(nextToken: string, email: string) {
+    await saveToken(nextToken)
+    setAccountEmail(email)
+    setLoading(true)
+    setToken(nextToken)
+  }
 
   const markedDates = useMemo(() => {
     const marks: Record<string, any> = {}
@@ -111,9 +173,10 @@ export default function App() {
 
     setSaving(true)
     try {
+      if (!token) return
       const res = await fetch(`${API_URL}/events${editingId ? `/${editingId}` : ''}`, {
         method: editingId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           title: title.trim(),
           location: location.trim() || undefined,
@@ -121,6 +184,11 @@ export default function App() {
           start_at: `${date}T${time}:00`,
         }),
       })
+      if (res.status === 401) {
+        setModalVisible(false)
+        await signOut(token)
+        return
+      }
       if (!res.ok) throw new Error()
       setModalVisible(false)
       await loadEvents()
@@ -139,7 +207,15 @@ export default function App() {
         style: 'destructive',
         onPress: async () => {
           try {
-            const res = await fetch(`${API_URL}/events/${e.id}`, { method: 'DELETE' })
+            if (!token) return
+            const res = await fetch(`${API_URL}/events/${e.id}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            })
+            if (res.status === 401) {
+              await signOut(token)
+              return
+            }
             if (!res.ok) throw new Error()
             await loadEvents()
           } catch {
@@ -150,11 +226,21 @@ export default function App() {
     ])
   }
 
+  if (booting) return <ActivityIndicator style={{ marginTop: 120 }} color={C.dark} />
+  if (!token) return <AuthScreen apiUrl={API_URL} onLoggedIn={onLoggedIn} />
   if (loading) return <ActivityIndicator style={{ marginTop: 120 }} color={C.dark} />
 
   const header = (
     <View>
-      <Text style={styles.header}>Meu calendário</Text>
+      <View style={styles.titleRow}>
+        <View>
+          <Text style={styles.header}>Meu calendário</Text>
+          {accountEmail && <Text style={styles.account}>{accountEmail}</Text>}
+        </View>
+        <TouchableOpacity onPress={() => signOut(token)}>
+          <Text style={styles.link}>Sair</Text>
+        </TouchableOpacity>
+      </View>
       <View style={styles.calendarWrap}>
         <Calendar
           markedDates={markedDates}
@@ -258,7 +344,9 @@ const shadow = { shadowColor: '#000', shadowOpacity: 0.07, shadowRadius: 8, shad
 
 const styles = StyleSheet.create({
   container: { flex: 1, paddingTop: 60, paddingHorizontal: 16, backgroundColor: C.bg },
-  header: { fontSize: 28, fontWeight: 'bold', color: C.dark, marginBottom: 16 },
+  titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 16 },
+  header: { fontSize: 28, fontWeight: 'bold', color: C.dark },
+  account: { color: '#666', marginTop: 2 },
   calendarWrap: { borderRadius: 16, overflow: 'hidden', backgroundColor: '#fff', ...shadow },
   errorBox: { backgroundColor: '#FDECEA', padding: 12, borderRadius: 10, marginTop: 14 },
   errorText: { color: C.danger },
