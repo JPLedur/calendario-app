@@ -12,7 +12,7 @@ const sha256 = async (value: string) => {
 };
 
 describe('PBKDF2: formato, verificacao e compatibilidade', () => {
-  it('gera formato com 100000 iteracoes, salt 16 bytes e hash 32 bytes', async () => {
+  it('gera formato com 600000 iteracoes, salt 16 bytes e hash 32 bytes', async () => {
     expect(await validHash()).toMatch(/^pbkdf2:600000:[0-9a-f]{32}:[0-9a-f]{64}$/);
   });
   it('verifica a senha correta', async () => expect(await verifyPassword(password, await validHash())).toBe(true));
@@ -26,9 +26,51 @@ describe('PBKDF2: formato, verificacao e compatibilidade', () => {
     const secret = 'Ação🔒漢字';
     expect(await verifyPassword(secret, await hashPassword(secret))).toBe(true);
   });
-  it('preserva hashes antigos com 100000 iteracoes', async () => {
-    const old = await validHash();
-    expect(await verifyPassword(password, old)).toBe(true);
+  it('preserva compatibilidade com hashes legados de 100000 iteracoes', async () => {
+    const legacyPassword = 'SenhaTeste123!';
+  
+    const salt = crypto.getRandomValues(
+      new Uint8Array(16)
+    );
+  
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(legacyPassword),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+  
+    const bits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        hash: 'SHA-256',
+        salt,
+        iterations: 100_000,
+      },
+      key,
+      256
+    );
+  
+    const toHex = (bytes: Uint8Array): string =>
+      Array.from(bytes)
+        .map(byte => byte.toString(16).padStart(2, '0'))
+        .join('');
+  
+    const legacyHash = [
+      'pbkdf2',
+      '100000',
+      toHex(salt),
+      toHex(new Uint8Array(bits)),
+    ].join(':');
+  
+    expect(
+      await verifyPassword(legacyPassword, legacyHash)
+    ).toBe(true);
+  
+    expect(
+      await verifyPassword('SenhaIncorreta', legacyHash)
+    ).toBe(false);
   });
   it('aceita hexadecimal em maiusculas no hash armazenado', async () => {
     const stored = await validHash();

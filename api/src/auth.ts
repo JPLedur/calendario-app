@@ -29,25 +29,62 @@ export async function hashPassword(password: string): Promise<string> {
   const hash = await pbkdf2(password, salt, ITERATIONS);
   return `pbkdf2:${ITERATIONS}:${toHex(salt)}:${toHex(hash)}`;
 }
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  if (typeof stored !== 'string') return false;
-  const parts = stored.split(':');
-  if (parts.length !== 4) return false;
-  const [algo, iterStr, saltHex, hashHex] = parts;
-  if (algo !== 'pbkdf2' || !iterStr || !saltHex || !hashHex) return false;
-  // Iteracoes inteiras, canonicas, positivas e limitadas para evitar abuso de CPU.
-  if (!/^[1-9][0-9]{0,6}$/.test(iterStr)) return false;
-  const iterations = Number(iterStr);
-  if (!Number.isSafeInteger(iterations) || iterations > MAX_STORED_ITERATIONS) return false;
-  // Compatibilidade: o formato anterior produz exatamente 16 bytes de salt e 32 de hash.
-  if (!/^[0-9a-fA-F]{32}$/.test(saltHex) || !/^[0-9a-fA-F]{64}$/.test(hashHex)) return false;
-  try {
-    const actual = await pbkdf2(password, fromHex(saltHex), iterations);
-    return timingSafeEqual(actual, fromHex(hashHex));
-  } catch {
-    return false;
+export async function verifyPassword(
+	password: string,
+	stored: string
+  ): Promise<boolean> {
+	if (typeof stored !== 'string') return false;
+  
+	const parts = stored.split(':');
+  
+	if (parts.length !== 4) return false;
+  
+	const [algo, iterStr, saltHex, hashHex] = parts;
+  
+	if (
+	  algo !== 'pbkdf2' ||
+	  !iterStr ||
+	  !saltHex ||
+	  !hashHex
+	) {
+	  return false;
+	}
+  
+	if (!/^[1-9][0-9]{0,6}$/.test(iterStr)) {
+	  return false;
+	}
+  
+	const iterations = Number(iterStr);
+  
+	if (
+	  !Number.isSafeInteger(iterations) ||
+	  iterations > MAX_STORED_ITERATIONS
+	) {
+	  return false;
+	}
+  
+	if (
+	  !/^[0-9a-fA-F]{32}$/.test(saltHex) ||
+	  !/^[0-9a-fA-F]{64}$/.test(hashHex)
+	) {
+	  return false;
+	}
+  
+	try {
+	  const actual = await pbkdf2(
+		password,
+		fromHex(saltHex),
+		iterations
+	  );
+  
+	  return timingSafeEqual(
+		actual,
+		fromHex(hashHex)
+	  );
+	} catch {
+	  return false;
+	}
   }
-}
 export async function spendDummyPasswordTime(password: string): Promise<void> {
   await pbkdf2(password, DUMMY_SALT, ITERATIONS);
 }
