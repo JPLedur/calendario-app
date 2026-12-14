@@ -36,7 +36,4 @@ export function authed(token: string, method: string, body?: unknown): RequestIn
 	return { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined };
 }
 
-
-
 export { app, env };
-
