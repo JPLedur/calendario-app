@@ -1,156 +1,153 @@
-# Calendário de Eventos
+# Calendário App
 
-Aplicativo de calendário pessoal para salvar eventos do dia a dia (visita aos pais, show, consulta, aniversário). Feito com **React Native (Expo) + TypeScript** no app e **Cloudflare Workers (serverless) + D1** na API.
+Aplicativo de calendário pessoal para organizar eventos, com interface em **React Native (Expo + TypeScript)** e API em **Cloudflare Workers (Hono + TypeScript)**, utilizando **Cloudflare D1 (SQLite)**.
 
-**API em produção:** https://api.ledur-apps.workers.dev
+> **Estado do projeto:** em desenvolvimento. O versionamento inicial do banco foi validado localmente, em um banco novo e no D1 remoto. A autenticação já foi implementada no projeto, mas sua configuração e seus fluxos devem ser conferidos no código atual antes de publicar novas versões.
 
 ## Funcionalidades
 
-- Calendário mensal com marcação nos dias que têm evento
-- Toque em um dia para filtrar a lista; toque de novo para ver o mês todo
-- Criar, editar e excluir eventos (com confirmação na exclusão)
-- Campos: título, local, descrição, data e hora
-- Carregamento por mês, puxar para atualizar, estados de loading e de erro
-- Eventos passados esmaecidos
+- Visualização mensal de eventos e filtro por dia.
+- Cadastro, edição e exclusão de eventos com título, descrição, local, início e término.
+- Carregamento por período e atualização da lista.
+- Autenticação de usuários e sessões (implementação em `api/src/auth.ts` e integração em `api/src/index.ts`; verificar contratos das rotas no código).
 
 ## Arquitetura
 
-```
-┌──────────────────────┐   HTTPS / JSON   ┌───────────────────────────┐        ┌──────────────┐
-│  App (Expo / RN)     │ ───────────────▶ │  API (Cloudflare Worker)  │ ─────▶ │  D1 (SQLite) │
-│  TypeScript          │ ◀─────────────── │  Hono + Zod + TypeScript  │ ◀───── │  tabela      │
-└──────────────────────┘                  └───────────────────────────┘        │  events      │
-                                                                               └──────────────┘
+```text
+app/ (Expo / React Native / TypeScript)
+        |
+        | HTTPS / JSON
+        v
+api/ (Cloudflare Worker / Hono / Zod)
+        |
+        v
+Cloudflare D1 (SQLite)
 ```
 
-```
+```text
 calendario-app/
-├── api/    Worker (Hono), schema.sql, testes (Vitest)
-└── app/    App Expo / React Native
+├── api/
+│   ├── src/
+│   │   ├── auth.ts
+│   │   └── index.ts
+│   ├── migrations/
+│   │   ├── 0001_initial.sql
+│   │   └── 0002_bootstrap_schema.sql
+│   ├── schema.sql
+│   ├── test/
+│   └── wrangler.jsonc
+├── app/
+└── README.md
 ```
 
-## Stack e motivos
+## Requisitos
 
-| Tecnologia | Por que |
-|---|---|
-| **Cloudflare Workers** | Serverless: sem servidor para administrar, deploy com um comando, plano gratuito |
-| **D1** | Banco SQL (SQLite) acessado por *binding*, sem string de conexão |
-| **Hono** | Framework minúsculo e tipado para rotas em Workers |
-| **Zod** | Validação em runtime e tipos TypeScript a partir do mesmo schema |
-| **Expo** | Desenvolvimento React Native rápido, testável no celular com o Expo Go |
-| **react-native-calendars** | Componente de calendário com marcação de datas |
-| **Vitest** | Testes das rotas, com o banco substituído por um mock |
+- Node.js e npm compatíveis com as dependências do projeto.
+- Conta Cloudflare com acesso ao Workers e D1.
+- Expo Go ou ambiente de execução compatível para testar o aplicativo.
 
-## Como rodar
+## API: instalação e execução
 
-Pré-requisitos: Node 20+, conta na Cloudflare (gratuita) e o app Expo Go no celular.
+No terminal, a partir da raiz do repositório:
 
-### API
-
-```bash
+```powershell
 cd api
 npm install
 npx wrangler login
-npx wrangler d1 create calendario-db     # copie o database_id para o wrangler.jsonc (binding "DB")
-npx wrangler types
-
-# cria a tabela (banco local e remoto são separados)
-npx wrangler d1 execute calendario-db --local  --file=./schema.sql
-npx wrangler d1 execute calendario-db --remote --file=./schema.sql
-
-npx wrangler dev        # http://localhost:8787
-npx wrangler deploy     # publica em workers.dev
+npx wrangler dev
 ```
 
-### Testes
+O binding `DB` e o banco `calendario-db` estão configurados em `api/wrangler.jsonc`. Para um banco D1 criado separadamente, configure o `database_id` correspondente antes de executar as migrations.
 
-```bash
-cd api
-npx vitest run
+### Migrations do D1
+
+O esquema deve ser inicializado **por migrations**, não por execução manual de `schema.sql` em cada ambiente.
+
+```powershell
+# Inspecionar migrations pendentes no ambiente local
+npx wrangler d1 migrations list calendario-db --local
+
+# Aplicar no banco local
+npx wrangler d1 migrations apply calendario-db --local
+
+# Inspecionar migrations pendentes no banco remoto
+npx wrangler d1 migrations list calendario-db --remote
 ```
 
-### App
+Para aplicar no remoto, primeiro confira o SQL, a estrutura atual e um backup recente. Só então execute:
 
-```bash
-cd app
-npm install
-cp .env.example .env    # ajuste EXPO_PUBLIC_API_URL para a sua API
-npx expo start          # escaneie o QR code com o Expo Go
+```powershell
+npx wrangler d1 migrations apply calendario-db --remote
 ```
 
-Reinicie o `expo start` sempre que alterar o `.env`. No celular, `localhost` não aponta para o computador, por isso o app usa a URL publicada.
+**Histórico:**
 
-## Endpoints
+- `0001_initial.sql`: marco inicial vazio, já aplicado. **Não editar.**
+- `0002_bootstrap_schema.sql`: cria as tabelas `users`, `sessions`, `events` e os índices com `IF NOT EXISTS`; permite inicializar um banco novo sem recriar objetos existentes.
 
-Datas no formato `AAAA-MM-DDTHH:MM:SS` (horário local, sem fuso).
+O `schema.sql` permanece como referência de esquema. `IF NOT EXISTS` não corrige diferenças de colunas ou restrições de uma tabela já existente: alterações futuras exigem migrations específicas.
 
-| Método | Rota | Descrição | Respostas |
-|---|---|---|---|
-| `GET` | `/events?from=&to=` | Lista eventos no intervalo `[from, to)`, ordenados por data | 200, 400 |
-| `POST` | `/events` | Cria um evento | 201, 400 |
-| `PUT` | `/events/:id` | Substitui os dados de um evento | 200, 400, 404 |
-| `DELETE` | `/events/:id` | Exclui um evento | 204, 404 |
+### Backup do D1
 
-Corpo do `POST` e do `PUT`:
-
-```json
-{
-  "title": "Show Bruno Mars",
-  "location": "Estádio",
-  "description": "Portão abre às 17h",
-  "start_at": "2026-12-27T20:00:00",
-  "end_at": "2026-12-27T23:30:00"
-}
+```powershell
+# Executar dentro de api/; guardar o arquivo fora do repositório
+npx wrangler d1 export calendario-db --remote --output=backup-calendario.sql
 ```
 
-Apenas `title` e `start_at` são obrigatórios.
-
-## Modelo de dados
-
-```sql
-CREATE TABLE IF NOT EXISTS events (
-    id          TEXT PRIMARY KEY,
-    user_id     TEXT NOT NULL,
-    title       TEXT NOT NULL,
-    description TEXT,
-    location    TEXT,
-    start_at    TEXT NOT NULL,
-    end_at      TEXT,
-    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS idx_events_user_start ON events (user_id, start_at);
-```
-
-## Decisões técnicas
-
-- **Consultas parametrizadas** (`prepare` + `bind`) em todas as queries, evitando SQL injection.
-- **Validação com Zod** nas rotas de escrita; corpo que não é JSON também devolve 400.
-- **Datas como texto ISO 8601**, porque o SQLite não tem tipo de data. O formato ordena corretamente como string, e o índice `(user_id, start_at)` atende a consulta por período.
-- **Horário local sem fuso:** o evento representa "20h no relógio de quem criou". Em uma versão com várias pessoas em fusos diferentes, seria preciso guardar o fuso.
-- **`user_id` na tabela desde o início**, preparando o terreno para multiusuário e calendário compartilhado.
-- **`id` gerado no servidor** com `crypto.randomUUID()`.
-- **Tratamento global de erros** (`onError`) e **CORS** habilitado.
-- **Estado derivado no app:** as marcações do calendário são calculadas a partir da lista de eventos (`useMemo`), sem estado duplicado.
-- Um único modal serve para criar e editar, decidido por `editingId`.
+Backups, arquivos `.env`, `.dev.vars`, estado `.wrangler` e bancos temporários não devem ser versionados. Confira os arquivos com `git status` antes de cada commit.
 
 ## Testes
 
-Os testes de rota usam `app.request()` do Hono com o D1 substituído por um objeto falso, cobrindo validação, códigos de status e o 404 da exclusão. Não cobrem o SQL real.
+Dentro de `api/`:
 
-## Limitações conhecidas
+```powershell
+npx vitest run
+npx tsc --noEmit
+```
 
-- Sem autenticação: o `user_id` é fixo (`user-1`) no código. Em produção viria de um token.
-- Qualquer pessoa com a URL da API consegue ler e alterar os eventos.
-- Sem paginação nas listagens (consulta limitada a um mês).
-- Data e hora digitadas como texto no formulário.
-- Testes não exercitam o banco real.
+**Última validação relatada (15/12/2026):** 98 testes automatizados aprovados. Isso não substitui testes de integração e segurança em ambiente implantado.
 
-## Próximos passos
+O teste de inicialização limpa do D1 foi realizado com estado local isolado:
 
-- Autenticação e `user_id` vindo do token
-- Calendário compartilhado (convites e permissões)
-- Seletor de data e hora nativo
-- Notificações de lembrete
-- Testes de integração com D1 local
-- Build instalável com EAS Build
+```powershell
+npx wrangler d1 migrations apply calendario-db --local --persist-to ".\temp-d1-test"
+npx wrangler d1 execute calendario-db --local --persist-to ".\temp-d1-test" --json --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
+```
+
+## Aplicativo Expo
+
+```powershell
+cd app
+npm install
+npx expo start
+```
+
+Configure a URL da API conforme o exemplo de variáveis de ambiente existente em `app/`. Não coloque credenciais ou tokens privados no repositório. No celular, `localhost` aponta para o próprio aparelho, não para o computador.
+
+## API e autenticação
+
+- O código da API está em `api/src/index.ts`.
+- A lógica de autenticação está em `api/src/auth.ts`.
+- O banco possui tabelas `users`, `sessions` e `events`; eventos são associados a `user_id`.
+- Consulte o código e os testes atuais para os nomes, formatos e respostas exatos dos endpoints de login, registro, logout e eventos. Não use documentação antiga que descreva `user-1` como usuário fixo.
+
+**Pendente de revisão:** expiração e revogação de sessões, proteção das rotas, armazenamento de tokens, CORS, testes de integração e eventual renovação/rotação de tokens.
+
+## Dados legados
+
+Na última inspeção do D1 remoto (15/12/2026), havia **12 eventos associados a `user-1`**, com **0 usuários e 0 sessões**. Os 12 eventos permaneceram após a aplicação da migration `0002`. A atribuição desses eventos a uma conta real **ainda não foi decidida**. Não altere `user_id` sem identificar o proprietário e realizar backup.
+
+## Pendências
+
+- [x] Criar e validar migrations D1 em banco existente e banco novo.
+- [x] Aplicar `0002_bootstrap_schema.sql` no D1 remoto e verificar contagens.
+- [x] Publicar os commits de migrations no GitHub (`main`, commit `61eea07`).
+- [ ] Revisar fluxos de autenticação e segurança das sessões.
+- [ ] Confirmar contratos de endpoints no código e documentá-los aqui.
+- [ ] Implementar/validar testes de integração com D1 real.
+- [ ] Definir o destino dos 12 eventos legados.
+- [ ] Avaliar calendário compartilhado, lembretes e builds instaláveis.
+
+## Repositório
+
+[GitHub: JPLedur/calendario-app](https://github.com/JPLedur/calendario-app)
