@@ -88,28 +88,71 @@ app.use('/me', attachUser);
 app.use('/logout', attachUser);
 
 app.post('/register', async (c) => {
-	const parsed = parseCredentials(await c.req.json().catch(() => null));
-	if (!isCredentials(parsed)) return c.json({ error: parsed.error }, 400);
-
-	const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(parsed.email).first();
-	if (existing) return c.json({ error: 'E-mail já cadastrado' }, 409);
-
+	const parsed = parseCredentials(
+	  await c.req.json().catch(() => null)
+	);
+  
+	if (!isCredentials(parsed)) {
+	  return c.json({ error: parsed.error }, 400);
+	}
+  
+	const existing = await c.env.DB
+	  .prepare('SELECT id FROM users WHERE email = ?')
+	  .bind(parsed.email)
+	  .first();
+  
+	if (existing) {
+	  return c.json(
+		{ error: 'E-mail já cadastrado' },
+		409
+	  );
+	}
+  
+	// Gerar os dados antes de executar o INSERT.
 	const id = crypto.randomUUID();
 	const passwordHash = await hashPassword(parsed.password);
+  
 	try {
-		await c.env.DB.prepare('INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)').bind(id, parsed.email, passwordHash).run();
+	  const result = await c.env.DB
+		.prepare(
+		  'INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)'
+		)
+		.bind(id, parsed.email, passwordHash)
+		.run();
+  
+	  if (!result.success) {
+		throw new Error('Falha ao criar usuário no D1');
+	  }
 	} catch (err) {
-		if (String(err).includes('UNIQUE')) return c.json({ error: 'E-mail já cadastrado' }, 409);
-		throw err;
+	  if (String(err).includes('UNIQUE')) {
+		return c.json(
+		  { error: 'E-mail já cadastrado' },
+		  409
+		);
+	  }
+  
+	  throw err;
 	}
-
+  
 	const token = await createSession(c.env.DB, id);
-	return c.json({ token, user: { id, email: parsed.email } }, 201);
-});
+  
+	return c.json(
+	  {
+		token,
+		user: {
+		  id,
+		  email: parsed.email,
+		},
+	  },
+	  201
+	);
+  });
 
 app.post('/login', async (c) => {
 	const parsed = parseCredentials(await c.req.json().catch(() => null));
 	if (!isCredentials(parsed)) return c.json({ error: parsed.error }, 400);
+
+	
 
 	const user = await c.env.DB.prepare('SELECT id, password_hash FROM users WHERE email = ?').bind(parsed.email).first<{ id: string; password_hash: string }>();
 	if (!user) {
@@ -201,6 +244,9 @@ app.delete('/events/:id', async (c) => {
 
 	const result = await c.env.DB.prepare('DELETE FROM events WHERE id = ? AND user_id = ?').bind(id, c.get('userId')).run();
 
+	if (!result.success) {
+		throw new Error('Falha na consulta ao D1');
+	}
 	if (result.meta.changes === 0) {
 		return c.json({ error: 'Evento não encontrado' }, 404);
 	}
@@ -224,6 +270,9 @@ app.put('/events/:id', async (c) => {
 	)
 		.bind(data.title, data.description ?? null, data.location ?? null, data.start_at, data.end_at ?? null, id, c.get('userId'))
 		.run();
+		if (!result.success) {
+			throw new Error('Falha na consulta ao D1');
+		  }	
 
 	if (result.meta.changes === 0) {
 		return c.json({ error: 'Evento não encontrado' }, 404);
