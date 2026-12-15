@@ -1,3 +1,11 @@
+# Backups de bancos de dados
+backup-*.sql
+*.sqlite
+*.sqlite3
+
+# Testes temporarios do D1
+api/temp-d1-test/
+
 # Logs
 
 logs
