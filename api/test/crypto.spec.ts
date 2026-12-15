@@ -12,9 +12,11 @@ const sha256 = async (value: string) => {
 };
 
 describe('PBKDF2: formato, verificacao e compatibilidade', () => {
-  it('gera formato com 600000 iteracoes, salt 16 bytes e hash 32 bytes', async () => {
-    expect(await validHash()).toMatch(/^pbkdf2:600000:[0-9a-f]{32}:[0-9a-f]{64}$/);
-  });
+it('gera formato com 600000 iteracoes, salt 16 bytes e hash 32 bytes', async () => {
+  expect(await validHash()).toMatch(
+    /^pbkdf2:600000:[0-9a-f]{32}:[0-9a-f]{64}$/
+  );
+});
   it('verifica a senha correta', async () => expect(await verifyPassword(password, await validHash())).toBe(true));
   it('rejeita senha incorreta', async () => expect(await verifyPassword('errada', await validHash())).toBe(false));
   it('senhas iguais recebem salts e hashes diferentes', async () => {
