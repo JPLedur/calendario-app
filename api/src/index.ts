@@ -4,12 +4,51 @@ import { z } from 'zod';
 import { createSession, deleteSession, findUserIdByToken, hashPassword, readBearer, spendDummyPasswordTime, verifyPassword } from './auth';
 
 const eventSchema = z.object({
-	title: z.string().min(1),
-	description: z.string().optional(),
-	location: z.string().optional(),
+	title: z.string().trim().min(1).max(150),
+  
+	description: z.string().max(2000).optional(),
+  
+	location: z.string().max(200).optional(),
+  
 	start_at: z.string().datetime({ local: true }),
+  
 	end_at: z.string().datetime({ local: true }).optional(),
-});
+  }).refine(
+	(data) => {
+	  if (!data.end_at) return true;
+  
+	  return data.end_at >= data.start_at;
+	},
+	{
+	  message: 'A data de término deve ser igual ou posterior à data de início',
+	  path: ['end_at'],
+	}
+  );
+
+  const dateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+
+    const date = new Date(Date.UTC(year, month - 1, day));
+
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() + 1 === month &&
+      date.getUTCDate() === day
+    );
+  }, 'Data inválida');
+
+  const querySchema = z
+  .object({
+    from: dateSchema,
+    to: dateSchema,
+  })
+  .refine((data) => data.from < data.to, {
+    message: 'A data inicial deve ser anterior à data final',
+    path: ['to'],
+  });
 
 type Credentials = { email: string; password: string };
 
@@ -97,21 +136,47 @@ app.get('/me', async (c) => {
 });
 
 app.get('/events', async (c) => {
-	const from = c.req.query('from');
-	const to = c.req.query('to');
-
-	if (!from || !to) {
-		return c.json({ error: 'from e to são obrigatórios' }, 400);
+	const parsed = querySchema.safeParse({
+	  from: c.req.query('from'),
+	  to: c.req.query('to'),
+	});
+  
+	if (!parsed.success) {
+	  return c.json(
+		{ error: parsed.error.flatten() },
+		400
+	  );
 	}
-
-	const { results } = await c.env.DB.prepare(
-		'SELECT * FROM events WHERE user_id = ? AND start_at >= ? AND start_at < ? ORDER BY start_at',
-	)
-		.bind(c.get('userId'), from, to)
+  
+	const { from, to } = parsed.data;
+	const userId = c.get('userId');
+  
+	try {
+	  const result = await c.env.DB.prepare(
+		`SELECT *
+		 FROM events
+		 WHERE user_id = ?
+		   AND start_at >= ?
+		   AND start_at < ?
+		 ORDER BY start_at`
+	  )
+		.bind(userId, from, to)
 		.all();
-
-	return c.json(results);
-});
+  
+	  if (!result.success) {
+		throw new Error('Falha na consulta ao D1');
+	  }
+  
+	  return c.json(result.results);
+	} catch (error) {
+	  console.error('Erro ao consultar eventos:', error);
+  
+	  return c.json(
+		{ error: 'Erro interno' },
+		500
+	  );
+	}
+  });
 
 app.post('/events', async (c) => {
 	const body = await c.req.json().catch(() => null);
@@ -174,7 +239,10 @@ app.onError((err, c) => {
 
 app.get('/', (c) => c.json({ name: 'calendario-api', status: 'ok' }));
 
+
 export default app;
+
+
 
 /*
 O .catch(() => null) no c.req.json() cobre o caso de o corpo nem ser JSON válido. Sem ele, a rota estoura com erro 500. Com ele, o safeParse recebe null e devolve o 400.
